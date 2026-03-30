@@ -1,86 +1,175 @@
+# ---- Libraries ----
+library(tourr)
 library(rpart)
 library(PPtreeExt)
-library(tourr)
-library(RColorBrewer)
 library(classbound)
-library(FNN)
 
-data(data69_1, package = "classbound")
-data69_1 <- as.data.frame(data69_1)
-data69_1$Y <- as.factor(data69_1$Y)
+set.seed(123)
 
-real_data <- data69_1[, -1]
+# ---- Load + Prepare Data ----
+data("data69_1", package = "classbound")
+df <- as.data.frame(data69_1)
+df$Y <- factor(df$Y)
 
-rpart_mod <- rpart(Y ~ ., data = data69_1)
-pptree_mod <- PPtreeExtclass(Y ~ ., data = data69_1, PPmethod = "LDA")
+X <- df[, -1]
+y <- df$Y
+p <- ncol(X)
 
-set.seed(42)
-grid_size <- floor(0.25 * nrow(real_data))
+# ---- Train Models ----
+cart_model <- rpart(Y ~ ., data = df)
 
-grid_data <- as.data.frame(
-  lapply(real_data, function(x)
-    runif(grid_size, min(x), max(x)))
+pp_model <- PPtreeExtclass(
+  Y ~ ., 
+  data = df,
+  PPmethod = "LDA"
 )
 
-pred_rpart <- predict(rpart_mod, grid_data, type = "class")
+# ---- Guided Projection Path ----
+tour_path <- save_history(
+  X,
+  guided_tour(lda_pp(y)),
+  max_bases = 80
+)
 
-pred_pptree <- predict(pptree_mod, grid_data)
-if (is.list(pred_pptree)) pred_pptree <- pred_pptree[[2]]
+# ---- Generate Points Near Data ----
+n_sim <- 40000
 
-cls <- brewer.pal(length(levels(data69_1$Y)), "Dark2")
+idx <- sample(seq_len(nrow(X)), n_sim, replace = TRUE)
+base_pts <- X[idx, ]
 
-col_real <- cls[as.integer(data69_1$Y)]
-col_grid_rpart <- adjustcolor(cls[as.integer(pred_rpart)], alpha.f = 0.3)
-col_grid_pptree <- adjustcolor(cls[as.integer(pred_pptree)], alpha.f = 0.3)
+scale_vec <- apply(X, 2, sd)
+noise_mat <- matrix(rnorm(n_sim * p), ncol = p)
 
-nn <- get.knn(grid_data, k = 3)
+# scale noise per dimension and shrink magnitude
+noise_mat <- noise_mat * matrix(rep(scale_vec, each = n_sim), ncol = p)
+noise_mat <- noise_mat * 0.22
 
-boundary_rpart <- sapply(1:nrow(grid_data), function(i) {
-  mean(pred_rpart[nn$nn.index[i, ]] != pred_rpart[i]) > 0.4
-})
+sim_pts <- as.data.frame(as.matrix(base_pts) + noise_mat)
+colnames(sim_pts) <- colnames(X)
 
-boundary_pptree <- sapply(1:nrow(grid_data), function(i) {
-  mean(pred_pptree[nn$nn.index[i, ]] != pred_pptree[i]) > 0.4
-})
+# ---- Predictions ----
+cart_pred <- predict(cart_model, sim_pts, type = "class")
 
-grid_rpart <- grid_data[boundary_rpart, ]
-grid_pptree <- grid_data[boundary_pptree, ]
+pp_raw <- predict(pp_model, sim_pts)
+pp_pred <- if (is.list(pp_raw)) pp_raw[[2]] else pp_raw
 
-col_rpart <- col_grid_rpart[boundary_rpart]
-col_pptree <- col_grid_pptree[boundary_pptree]
+# ensure consistent factor levels
+pp_pred <- factor(pp_pred, levels = levels(y))
 
-combined_rpart <- as.matrix(rbind(real_data, grid_rpart))
-combined_pptree <- as.matrix(rbind(real_data, grid_pptree))
-combined_full <- as.matrix(rbind(real_data, grid_data))
+# ---- Color Encoding ----
+palette <- c("#1f77b4", "#d62728", "#ffbf00")
 
-pch_rpart <- c(rep(16, nrow(real_data)), rep(20, nrow(grid_rpart)))
-cex_rpart <- c(rep(1.2, nrow(real_data)), rep(0.12, nrow(grid_rpart)))
+data_cols <- palette[as.integer(y)]
+cart_cols <- palette[as.integer(cart_pred)]
+pp_cols   <- palette[as.integer(pp_pred)]
 
-pch_pptree <- c(rep(16, nrow(real_data)), rep(20, nrow(grid_pptree)))
-cex_pptree <- c(rep(1.2, nrow(real_data)), rep(0.12, nrow(grid_pptree)))
+# ---- Disagreement Detection ----
+diff_flag <- cart_pred != pp_pred
+cat("Model disagreement points:", sum(diff_flag), "out of", n_sim, "\n")
 
-path <- save_history(combined_full, grand_tour(), max_bases = 50)
+# highlight disagreement explicitly
+diff_cols <- ifelse(diff_flag, "black", "grey80")
 
+# ---- Guided Tour: Original Data ----
 render_gif(
-  combined_rpart,
-  planned_tour(path),
+  X,
+  planned_tour(tour_path),
   display_xy(
-    col = c(col_real, col_rpart),
-    pch = pch_rpart,
-    cex = cex_rpart,
-    axes = "off"
+    col = data_cols,
+    pch = 16,
+    cex = 0.7,
+    axes = "bottomleft"
   ),
-  "rpart_tour.gif"
+  gif_file = "data_projection.gif",
+  frames = 180
 )
 
+# ---- Slice Tour: PPtreeExt Boundaries ----
 render_gif(
-  combined_pptree,
-  planned_tour(path),
-  display_xy(
-    col = c(col_real, col_pptree),
-    pch = pch_pptree,
-    cex = cex_pptree,
-    axes = "off"
+  sim_pts,
+  planned_tour(tour_path),
+  display_slice(
+    col = pp_cols,
+    v_rel = 0.045,
+    axes = "bottomleft"
   ),
-  "pptree_tour.gif"
+  gif_file = "pptree_tour.gif",
+  frames = 180
 )
+
+# ---- Slice Tour: rpart Boundaries ----
+render_gif(
+  sim_pts,
+  planned_tour(tour_path),
+  display_slice(
+    col = cart_cols,
+    v_rel = 0.045,
+    axes = "bottomleft"
+  ),
+  gif_file = "rpart_tour.gif",
+  frames = 180
+)
+
+# ---- Slice Tour: Disagreement Regions ----
+render_gif(
+  sim_pts,
+  planned_tour(tour_path),
+  display_slice(
+    col = diff_cols,
+    v_rel = 0.045,
+    axes = "bottomleft"
+  ),
+  gif_file = "disagreement_tour.gif",
+  frames = 180
+)
+
+# ---- Static Projection Snapshot ----
+nb <- dim(tour_path)[3]
+final_basis <- matrix(tour_path[, , nb], ncol = 2)
+
+proj_data <- as.matrix(X) %*% final_basis
+proj_sim  <- as.matrix(sim_pts) %*% final_basis
+
+par(mfrow = c(1, 4), mar = c(4, 4, 2, 1))
+
+# (a) Data
+plot(
+  proj_data[,1], proj_data[,2],
+  col = data_cols,
+  pch = 16,
+  cex = 0.6,
+  main = "Data",
+  xlab = "Comp 1", ylab = "Comp 2"
+)
+
+# (b) PPtreeExt
+plot(
+  proj_sim[,1], proj_sim[,2],
+  col = pp_cols,
+  pch = 16,
+  cex = 0.3,
+  main = "PPtreeExt",
+  xlab = "Comp 1", ylab = "Comp 2"
+)
+
+# (c) rpart
+plot(
+  proj_sim[,1], proj_sim[,2],
+  col = cart_cols,
+  pch = 16,
+  cex = 0.3,
+  main = "rpart",
+  xlab = "Comp 1", ylab = "Comp 2"
+)
+
+# (d) Disagreement
+plot(
+  proj_sim[,1], proj_sim[,2],
+  col = diff_cols,
+  pch = 16,
+  cex = 0.3,
+  main = "Disagreement",
+  xlab = "Comp 1", ylab = "Comp 2"
+)
+
+par(mfrow = c(1,1))

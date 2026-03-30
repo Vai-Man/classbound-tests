@@ -8,12 +8,12 @@
 - Ensures decision boundaries and classifiers render without errors
 
 ### 2. [Medium Test](medium-test/)
-**Goal:** Demonstrate advanced visualization using tour methods to explore classification boundaries.
+**Goal:** Using a grand tour, compare the boundaries from the `rpart` and `PPtreeExt` models on the `data69-1` dataset.
 
-- Uses the `tourr` package to create animated tours of high-dimensional decision surfaces
-- Compares PPtree and Rpart classifiers dynamically
-- Generates GIF animations of classifier behavior in action
-- Useful for understanding how classifiers partition complex decision spaces
+- Uses the `tourr` package (guided tours and slice displays) to visualize high-dimensional decision surfaces.
+- Compares `PPtreeExt` and `rpart` classifiers dynamically, referencing visualizations from Figure 11 in *Interactively exploring high-dimensional data and models in R*.
+- Generates multiple GIF animations of classifier behavior, including original data paths, individual model slices, and explicit disagreement regions.
+- Includes static 1x4 diagnostic plots snapshots summarizing prediction differences.
 
 ### 3. [Hard Test](hard-test/)
 **Goal:** Validate the interactive "Draw Data" feature for custom dataset visualization.
